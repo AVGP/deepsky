@@ -1,0 +1,20 @@
+{
+  "client_id": "https://deepsky.fly/client-metadata.json",
+  "client_name": "deepsky",
+  "client_uri": "https://deepsky.fly/",
+  "logo_uri": "https://deepsky.fly/icons/icon-192.png",
+  "redirect_uris": [
+    "https://deepsky.fly/"
+  ],
+  "scope": "atproto repo:app.bsky.graph.follow",
+  "grant_types": [
+    "authorization_code",
+    "refresh_token"
+  ],
+  "response_types": [
+    "code"
+  ],
+  "token_endpoint_auth_method": "none",
+  "application_type": "web",
+  "dpop_bound_access_tokens": true
+}

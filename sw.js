@@ -7,7 +7,7 @@
  *  - Bluesky CDN avatar thumbnails (opaque): StaleWhileRevalidate with strict entry cap
  */
 
-const SHELL_CACHE = 'deepsky-shell-v9';
+const SHELL_CACHE = 'deepsky-shell-v14';
 const API_CACHE = 'deepsky-api-v1';
 const AVATAR_CACHE = 'deepsky-avatars-v1';
 
@@ -18,9 +18,11 @@ const SHELL_ASSETS = [
   './',
   './index.html',
   './manifest.webmanifest',
+  './client-metadata.json',
   './styles/main.css',
   './js/app.js',
   './js/atproto.js',
+  './js/auth.js',
   './js/config.js',
   './js/physics.js',
   './js/renderer.js',
@@ -115,7 +117,7 @@ async function staleWhileRevalidate(request, cacheName, maxEntries, { allowOpaqu
 
 self.addEventListener('fetch', (event) => {
   const { request } = event;
-  if (request.method !== 'GET') return;
+  if (request.method !== 'GET' || request.cache === 'no-store') return;
 
   const url = new URL(request.url);
 

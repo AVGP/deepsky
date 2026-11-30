@@ -7,6 +7,7 @@ import {
   fetchRootFollowingSet,
   fetchRootRelationshipSets,
 } from './atproto.js';
+import { AuthClient } from './auth.js';
 import { GRAPH_LIMITS, ZOOM_LOD, getNetworkProfile } from './config.js';
 import { OrbitalPhysics, getRelationKind } from './physics.js';
 import { SpaceRenderer } from './renderer.js';
@@ -83,6 +84,10 @@ class DeepSkyApp {
     this.rootDid = null;
     this.selectedDid = null;
     this.expandingDids = new Set();
+    this.followBusyDids = new Set();
+    this.followCheckFailedDids = new Set();
+    this.followErrors = new Map();
+    this.lastViewerDid = null;
     this.streamingClusters = new Set();
     this.deepProbedDids = new Set();
     this.rootNeighborhoodDids = new Set();
@@ -93,6 +98,10 @@ class DeepSkyApp {
     this.saveTimer = null;
     this.rerankTimer = null;
     this.lastDirectoryFilter = { query: '', relation: 'all' };
+
+    this.auth = new AuthClient({
+      onSessionChange: (session) => this.#handleSessionChange(session),
+    });
 
     this.physics = new OrbitalPhysics();
     this.activityScheduler = new ActivityScheduler((did, result) => {
@@ -153,6 +162,10 @@ class DeepSkyApp {
         this.renderer.setSelected(null);
       },
       onExtendFollowers: (did) => this.extendNodeFollowers(did, { loadMore: true }),
+      onToggleFollow: (did) => this.#handleToggleFollow(did),
+      onSignIn: (creds) => this.#handleSignIn(creds),
+      onSignOut: () => this.#handleSignOut(),
+      onOpenMyGalaxy: () => this.#handleOpenMyGalaxy(),
       onRecenterRoot: (did) => {
         const node = this.physics.getNode(did);
         if (node && !node.isCluster) {
@@ -164,9 +177,16 @@ class DeepSkyApp {
       onNetworkChange: (online) => {
         if (online) {
           this.#queueUncheckedActivity();
+          if (this.selectedDid && this.auth.isSignedIn()) {
+            this.#ensureFollowStatusChecked(this.selectedDid);
+          }
         }
+        this.#refreshSelectedPanel();
       },
     });
+
+    this.lastViewerDid = this.auth.getSession()?.did || null;
+    this.ui.renderAuthState(this.auth.getSession());
 
     const canvas = document.getElementById('space-canvas');
     this.renderer = new SpaceRenderer(canvas, this.physics, {
@@ -217,6 +237,30 @@ class DeepSkyApp {
   }
 
   async #boot() {
+    const bootParams = new URLSearchParams(window.location.search);
+    const hasOAuthCallback = bootParams.has('state') && (bootParams.has('code') || bootParams.has('error'));
+    if (hasOAuthCallback) {
+      this.ui.showProgress('Completing ATProto sign-in…');
+    }
+
+    const authBoot = await this.auth.init();
+    if (hasOAuthCallback) {
+      this.ui.hideProgress();
+    }
+
+    if (authBoot.action === 'resume_oauth_start' && authBoot.identifier) {
+      this.ui.showProgress('Redirecting to your ATProto server…');
+      const redirected = await this.#handleSignIn({ identifier: authBoot.identifier, openOnError: true });
+      if (redirected) return;
+    }
+
+    if (authBoot.action === 'signed_in' && authBoot.session) {
+      announcePolite(`Signed in as @${authBoot.session.handle}.`);
+    } else if (authBoot.action === 'callback_error' && authBoot.error) {
+      this.ui.openAuthDialog({ error: authBoot.error });
+      announceAssertive(authBoot.error);
+    }
+
     await this.refreshSavedList();
 
     const params = new URLSearchParams(window.location.search);
@@ -267,11 +311,153 @@ class DeepSkyApp {
     const node = this.physics.getNode(this.selectedDid);
     if (!node || node.isCluster) return;
     node.sharedConnections = Math.max(node.sharedConnections || 0, this.physics.getSharedCount(node.did));
+    const viewerSession = this.auth.getSession();
+    const cachedFollow = this.auth.getCachedFollowState(node.did);
+    const viewerFollowState = {
+      ...cachedFollow,
+      failed: !cachedFollow.known && this.followCheckFailedDids.has(node.did),
+    };
     this.ui.renderControlPanel(node, this.getRootNode(), {
       isExpanding: this.expandingDids.has(node.did),
       sharedHandles: this.#resolveSharedHandles(node.did),
+      viewerSession,
+      viewerFollowState,
+      followBusy: this.followBusyDids.has(node.did),
+      followError: this.followErrors.get(node.did) || '',
       ...extra,
     });
+  }
+
+  #handleSessionChange(session) {
+    if (!this.ui) return;
+    const nextDid = session?.did || null;
+    const identityChanged = nextDid !== this.lastViewerDid;
+    this.lastViewerDid = nextDid;
+
+    this.ui.renderAuthState(session);
+    if (!identityChanged) return;
+
+    this.followCheckFailedDids.clear();
+    this.followErrors.clear();
+
+    if (this.selectedDid) {
+      this.#refreshSelectedPanel();
+      if (nextDid && this.selectedDid !== nextDid) {
+        this.#ensureFollowStatusChecked(this.selectedDid, { force: true });
+      }
+    }
+  }
+
+  async #handleSignIn({ identifier, openOnError = false }) {
+    this.ui.setAuthSubmitting(true);
+    try {
+      const currentHandle = this.getRootNode()?.handle || '';
+      await this.auth.beginOAuthSignIn(identifier, { currentHandle });
+      // Navigation to Authorization Server (or 127.0.0.1 loopback handoff) is now in progress.
+      return true;
+    } catch (err) {
+      const msg = err?.message || 'Could not start ATProto OAuth sign-in. Check your handle or server URL.';
+      this.ui.hideProgress();
+      this.ui.setAuthSubmitting(false);
+      if (openOnError) {
+        this.ui.openAuthDialog({ error: msg });
+      } else {
+        this.ui.showAuthError(msg);
+      }
+      announceAssertive(msg);
+      return false;
+    }
+  }
+
+  async #handleSignOut() {
+    await this.auth.signOut();
+    announcePolite('Signed out of Bluesky.');
+  }
+
+  #handleOpenMyGalaxy() {
+    const session = this.auth.getSession();
+    if (!session?.handle) return;
+    this.ui.setInputValue(session.handle);
+    this.loadConstellation(session.handle);
+  }
+
+  async #ensureFollowStatusChecked(did, { force = false } = {}) {
+    if (!this.auth.isSignedIn() || !did || did === this.auth.getSession()?.did) return;
+    this.followCheckFailedDids.delete(did);
+    if (force && this.selectedDid === did) {
+      this.#refreshSelectedPanel();
+    }
+    const result = await this.auth.checkFollowStatus(did, { force });
+    if (result.failed) {
+      this.followCheckFailedDids.add(did);
+    } else {
+      this.followCheckFailedDids.delete(did);
+    }
+    if (this.selectedDid === did) {
+      this.#refreshSelectedPanel();
+    }
+  }
+
+  async #handleToggleFollow(did) {
+    if (!did || !this.auth.isSignedIn() || this.followBusyDids.has(did)) return;
+    const session = this.auth.getSession();
+    if (did === session?.did) return;
+
+    const currentState = this.auth.getCachedFollowState(did);
+    if (!currentState.known) {
+      await this.#ensureFollowStatusChecked(did, { force: true });
+      return;
+    }
+
+    const node = this.physics.getNode(did);
+    const handleLabel = node?.handle && node.handle !== 'handle.invalid' ? `@${node.handle}` : did;
+    const wasFollowing = currentState.following;
+
+    this.followBusyDids.add(did);
+    this.followErrors.delete(did);
+    this.#refreshSelectedPanel();
+
+    try {
+      if (wasFollowing) {
+        await this.auth.unfollow(did);
+      } else {
+        await this.auth.follow(did);
+      }
+
+      const nowFollowing = !wasFollowing;
+
+      if (node && !node.isCluster && typeof node.followersCount === 'number') {
+        node.followersCount = Math.max(0, node.followersCount + (nowFollowing ? 1 : -1));
+      }
+
+      // If the signed-in user is viewing their own galaxy, live-sync the star's ring, orbit & HUD count!
+      if (session?.did && session.did === this.rootDid) {
+        this.physics.setFollowedByRoot(did, nowFollowing);
+        const root = this.getRootNode();
+        if (root && typeof root.followsCount === 'number') {
+          root.followsCount = Math.max(0, root.followsCount + (nowFollowing ? 1 : -1));
+        }
+        this.#refreshHud();
+        this.renderer.requestFrame();
+        if (this.ui.els.directoryDialog.open) {
+          this.#openDirectory(this.lastDirectoryFilter);
+        }
+        this.#scheduleSave(400);
+      }
+
+      announcePolite(nowFollowing ? `Now following ${handleLabel}.` : `Unfollowed ${handleLabel}.`);
+    } catch (err) {
+      const msg = err?.message || `Could not ${wasFollowing ? 'unfollow' : 'follow'} ${handleLabel}.`;
+      if (err?.code === 'SESSION_EXPIRED') {
+        this.ui.openAuthDialog({ error: msg });
+      } else {
+        this.followErrors.set(did, msg);
+      }
+      announceAssertive(msg);
+    } finally {
+      this.followBusyDids.delete(did);
+      this.#refreshSelectedPanel();
+    }
   }
 
   #indexAccounts(accounts) {
@@ -1194,6 +1380,10 @@ class DeepSkyApp {
     this.renderer.focusNode(node, { panelOpen: true });
 
     this.#refreshSelectedPanel();
+
+    if (this.auth.isSignedIn() && node.did !== this.auth.getSession()?.did) {
+      this.#ensureFollowStatusChecked(node.did);
+    }
 
     if (navigator.onLine && node.status === 'unknown') {
       this.activityScheduler.bump(node.did, 200);

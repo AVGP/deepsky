@@ -745,6 +745,52 @@ export class OrbitalPhysics {
     node.mass = node.isRoot ? 8 : 2.6;
   }
 
+  /**
+   * Live-updates whether the central root star follows `did` (e.g. when the logged-in
+   * user follows or unfollows an account while viewing their own constellation).
+   */
+  setFollowedByRoot(did, isFollowing) {
+    const flag = Boolean(isFollowing);
+    const root = this.nodes.find((n) => n.isRoot);
+    const node = this.nodeMap.get(did);
+
+    if (node && !node.isCluster && !node.isRoot) {
+      node.followedByRoot = flag;
+      node.radius = this.computeNodeRadius(node);
+      node.targetOrbit = this.computeTargetOrbit(node);
+
+      const newEdgeKind = node.followedByRoot && node.followsRoot
+        ? 'mutual'
+        : node.followedByRoot
+          ? 'following'
+          : node.clusterId
+            ? 'cluster-member'
+            : 'follower';
+
+      this.edgeKeys.clear();
+      for (const edge of this.edges) {
+        if (
+          edge.target === did &&
+          ((root && edge.source === root.did) || (node.clusterId && edge.source === node.clusterId))
+        ) {
+          edge.kind = newEdgeKind;
+        }
+        this.edgeKeys.add(`${edge.source}->${edge.target}:${edge.kind}`);
+      }
+    }
+
+    for (const cluster of this.nodes) {
+      if (!cluster.isCluster || !Array.isArray(cluster.members)) continue;
+      for (const m of cluster.members) {
+        if (m.did === did) {
+          m.followedByRoot = flag;
+        }
+      }
+    }
+
+    this.reheat(0.35);
+  }
+
   findClusterContaining(did) {
     for (const node of this.nodes) {
       if (node.isCluster && node.members.some((m) => m.did === did)) {

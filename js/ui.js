@@ -47,6 +47,24 @@ export class UIController {
       directoryMoreBtn: document.getElementById('directory-more-btn'),
 
       installBtn: document.getElementById('install-btn'),
+      authBtn: document.getElementById('auth-btn'),
+      accountBtn: document.getElementById('account-btn'),
+      accountAvatar: document.getElementById('account-avatar'),
+      accountHandle: document.getElementById('account-handle'),
+      accountPopover: document.getElementById('account-popover'),
+      accountPopoverAvatar: document.getElementById('account-popover-avatar'),
+      accountPopoverName: document.getElementById('account-popover-name'),
+      accountPopoverHandle: document.getElementById('account-popover-handle'),
+      accountPopoverPds: document.getElementById('account-popover-pds'),
+      myGalaxyBtn: document.getElementById('my-galaxy-btn'),
+      signoutBtn: document.getElementById('signout-btn'),
+
+      authDialog: document.getElementById('auth-dialog'),
+      authForm: document.getElementById('auth-form'),
+      authIdentifier: document.getElementById('auth-identifier'),
+      authError: document.getElementById('auth-error'),
+      authSubmitBtn: document.getElementById('auth-submit-btn'),
+      authBskyBtn: document.getElementById('auth-bsky-btn'),
 
       welcomeOverlay: document.getElementById('welcome-overlay'),
       welcomeSaved: document.getElementById('welcome-saved'),
@@ -87,6 +105,10 @@ export class UIController {
       panelPostMeta: document.getElementById('panel-post-meta'),
       panelPostText: document.getElementById('panel-post-text'),
       panelPostLink: document.getElementById('panel-post-link'),
+      followBtn: document.getElementById('follow-btn'),
+      followBtnIcon: document.getElementById('follow-btn-icon'),
+      followBtnLabel: document.getElementById('follow-btn-label'),
+      panelFollowError: document.getElementById('panel-follow-error'),
       extendBtn: document.getElementById('extend-btn'),
       extendBtnLabel: document.getElementById('extend-btn-label'),
       recenterRootBtn: document.getElementById('recenter-root-btn'),
@@ -96,6 +118,7 @@ export class UIController {
     this.#setupDeclarativeOverlayFallbacks();
     this.#setupResponsiveLegendDefault();
     this.#bindFormEvents();
+    this.#bindAuthEvents();
     this.#bindControlEvents();
     this.#bindInstallPrompt();
     this.#bindNetworkStatus();
@@ -116,10 +139,16 @@ export class UIController {
     const supportsInvoker = 'commandForElement' in HTMLButtonElement.prototype;
     const supportsPopover = 'popover' in HTMLElement.prototype;
     const popover = this.els.historyPopover;
+    const accountPopover = this.els.accountPopover;
     const dialog = this.els.directoryDialog;
+    const authDialog = this.els.authDialog;
 
     const syncHistoryAria = (isOpen) => {
       this.els.historyBtn.setAttribute('aria-expanded', String(isOpen));
+    };
+
+    const syncAccountAria = (isOpen) => {
+      this.els.accountBtn.setAttribute('aria-expanded', String(isOpen));
     };
 
     if (supportsPopover) {
@@ -127,6 +156,10 @@ export class UIController {
         const isOpen = e.newState === 'open';
         syncHistoryAria(isOpen);
         if (isOpen) this.handlers.onOpenHistory?.();
+      });
+
+      accountPopover.addEventListener('toggle', (e) => {
+        syncAccountAria(e.newState === 'open');
       });
     }
 
@@ -143,19 +176,29 @@ export class UIController {
             target.togglePopover();
           } else {
             const opened = target.classList.toggle(':popover-open');
-            syncHistoryAria(opened);
-            if (opened) this.handlers.onOpenHistory?.();
+            if (target === popover) {
+              syncHistoryAria(opened);
+              if (opened) this.handlers.onOpenHistory?.();
+            } else if (target === accountPopover) {
+              syncAccountAria(opened);
+            }
           }
         } else if (command === 'hide-popover') {
           if (supportsPopover) {
             target.hidePopover();
           } else {
             target.classList.remove(':popover-open');
-            syncHistoryAria(false);
+            if (target === popover) syncHistoryAria(false);
+            if (target === accountPopover) syncAccountAria(false);
           }
         } else if (command === 'show-modal' && typeof target.showModal === 'function') {
           if (!target.open) target.showModal();
-          this.handlers.onOpenDirectory?.();
+          if (target === dialog) {
+            this.handlers.onOpenDirectory?.();
+          } else if (target === authDialog) {
+            this.clearAuthError();
+            this.els.authIdentifier.focus();
+          }
         } else if (command === 'close' && typeof target.close === 'function') {
           target.close();
         }
@@ -221,11 +264,13 @@ export class UIController {
 
     // Light-dismiss fallback for browsers without native dialog closedby="any"
     if (!('closedBy' in HTMLDialogElement.prototype)) {
-      dialog.addEventListener('click', (e) => {
-        if (e.target === dialog) {
-          dialog.close();
-        }
-      });
+      for (const dlg of [dialog, authDialog]) {
+        dlg.addEventListener('click', (e) => {
+          if (e.target === dlg) {
+            dlg.close();
+          }
+        });
+      }
     }
 
     // Light-dismiss fallback for browsers without native Popover API
@@ -239,11 +284,25 @@ export class UIController {
           popover.classList.remove(':popover-open');
           syncHistoryAria(false);
         }
+        if (
+          accountPopover.classList.contains(':popover-open') &&
+          !accountPopover.contains(e.target) &&
+          !this.els.accountBtn.contains(e.target)
+        ) {
+          accountPopover.classList.remove(':popover-open');
+          syncAccountAria(false);
+        }
       });
       document.addEventListener('keydown', (e) => {
-        if (e.key === 'Escape' && popover.classList.contains(':popover-open')) {
-          popover.classList.remove(':popover-open');
-          syncHistoryAria(false);
+        if (e.key === 'Escape') {
+          if (popover.classList.contains(':popover-open')) {
+            popover.classList.remove(':popover-open');
+            syncHistoryAria(false);
+          }
+          if (accountPopover.classList.contains(':popover-open')) {
+            accountPopover.classList.remove(':popover-open');
+            syncAccountAria(false);
+          }
         }
       });
     }
@@ -259,6 +318,44 @@ export class UIController {
       popover.classList.remove(':popover-open');
       this.els.historyBtn.setAttribute('aria-expanded', 'false');
     }
+  }
+
+  hideAccountPopover() {
+    const popover = this.els.accountPopover;
+    if ('popover' in HTMLElement.prototype) {
+      if (popover.matches(':popover-open')) {
+        popover.hidePopover();
+      }
+    } else {
+      popover.classList.remove(':popover-open');
+      this.els.accountBtn.setAttribute('aria-expanded', 'false');
+    }
+  }
+
+  closeAuthDialog() {
+    if (this.els.authDialog.open) {
+      this.els.authDialog.close();
+    }
+    this.#resetAuthForm();
+  }
+
+  openAuthDialog({ error = '' } = {}) {
+    this.#resetAuthForm();
+    if (!this.els.authDialog.open && typeof this.els.authDialog.showModal === 'function') {
+      this.els.authDialog.showModal();
+    }
+    if (error) {
+      this.showAuthError(error);
+    } else {
+      this.clearAuthError();
+    }
+    this.els.authIdentifier.focus();
+  }
+
+  #resetAuthForm() {
+    const savedIdentifier = this.els.authIdentifier.value;
+    this.els.authForm.reset();
+    this.els.authIdentifier.value = savedIdentifier;
   }
 
   #bindFormEvents() {
@@ -315,6 +412,121 @@ export class UIController {
         }
       });
     });
+  }
+
+  #bindAuthEvents() {
+    const {
+      authBtn,
+      authDialog,
+      authForm,
+      authIdentifier,
+      authBskyBtn,
+      accountAvatar,
+      accountPopoverAvatar,
+      myGalaxyBtn,
+      signoutBtn,
+      followBtn,
+    } = this.els;
+
+    for (const img of [accountAvatar, accountPopoverAvatar]) {
+      img.addEventListener('error', () => {
+        if (!img.src.endsWith('icons/icon.svg')) {
+          img.src = './icons/icon.svg';
+        }
+      });
+    }
+
+    authBtn.addEventListener('click', () => {
+      this.clearAuthError();
+      this.#resetAuthForm();
+    });
+
+    authDialog.addEventListener('close', () => {
+      this.#resetAuthForm();
+      this.clearAuthError();
+    });
+
+    authIdentifier.addEventListener('input', () => this.clearAuthError());
+
+    authForm.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const identifier = authIdentifier.value.trim();
+
+      if (!identifier) {
+        this.showAuthError('Enter your Bluesky / ATProto handle (e.g. splitti.online) or PDS URL.');
+        authIdentifier.focus();
+        return;
+      }
+
+      this.clearAuthError();
+      this.handlers.onSignIn?.({ identifier });
+    });
+
+    authBskyBtn.addEventListener('click', () => {
+      this.clearAuthError();
+      this.handlers.onSignIn?.({ identifier: 'https://bsky.social' });
+    });
+
+    myGalaxyBtn.addEventListener('click', () => {
+      this.hideAccountPopover();
+      this.handlers.onOpenMyGalaxy?.();
+    });
+
+    signoutBtn.addEventListener('click', () => {
+      this.hideAccountPopover();
+      this.handlers.onSignOut?.();
+    });
+
+    followBtn.addEventListener('click', () => {
+      if (this.currentSelectedDid) {
+        this.handlers.onToggleFollow?.(this.currentSelectedDid);
+      }
+    });
+  }
+
+  renderAuthState(session) {
+    const signedIn = Boolean(session?.did);
+    this.els.authBtn.hidden = signedIn;
+    this.els.accountBtn.hidden = !signedIn;
+
+    if (!signedIn) {
+      this.hideAccountPopover();
+      return;
+    }
+
+    const avatarSrc = session.avatar || './icons/icon.svg';
+    const handleLabel = `@${session.handle}`;
+    this.els.accountAvatar.src = avatarSrc;
+    this.els.accountPopoverAvatar.src = avatarSrc;
+    this.els.accountHandle.textContent = handleLabel;
+    this.els.accountBtn.title = `Signed in as ${handleLabel}`;
+    this.els.accountPopoverName.textContent = session.displayName || session.handle;
+    this.els.accountPopoverHandle.textContent = handleLabel;
+
+    let pdsHost = session.pdsUrl || 'bsky.social';
+    try {
+      pdsHost = new URL(session.pdsUrl).host;
+    } catch {
+      // Keep raw string
+    }
+    this.els.accountPopoverPds.textContent = `PDS: ${pdsHost}`;
+  }
+
+  setAuthSubmitting(busy) {
+    this.els.authSubmitBtn.disabled = busy;
+    this.els.authBskyBtn.disabled = busy;
+    this.els.authSubmitBtn.setAttribute('aria-busy', String(busy));
+    this.els.authSubmitBtn.textContent = busy ? 'Redirecting to server…' : 'Continue with ATProto';
+  }
+
+  showAuthError(msg) {
+    this.els.authError.textContent = msg;
+    this.els.authError.hidden = false;
+  }
+
+  clearAuthError() {
+    this.els.authError.textContent = '';
+    this.els.authError.hidden = true;
   }
 
   #bindControlEvents() {
@@ -554,7 +766,15 @@ export class UIController {
   renderControlPanel(
     node,
     rootNode,
-    { isExpanding = false, offlineNote = '', sharedHandles = [] } = {},
+    {
+      isExpanding = false,
+      offlineNote = '',
+      sharedHandles = [],
+      viewerSession = null,
+      viewerFollowState = null,
+      followBusy = false,
+      followError = '',
+    } = {},
   ) {
     if (!node) {
       this.closePanel();
@@ -622,6 +842,19 @@ export class UIController {
       this.els.panelBadges.append(followerChip);
     }
 
+    if (
+      viewerSession &&
+      node.did !== viewerSession.did &&
+      viewerSession.did !== rootNode?.did &&
+      viewerFollowState?.known &&
+      viewerFollowState.following
+    ) {
+      const viewerChip = document.createElement('span');
+      viewerChip.className = 'info-chip info-chip-viewer-following';
+      viewerChip.textContent = '✓ You follow';
+      this.els.panelBadges.append(viewerChip);
+    }
+
     // Bio (safely linkified via pure DOM nodes)
     if (node.bio) {
       renderRichText(this.els.panelBio, node.bio);
@@ -655,6 +888,8 @@ export class UIController {
     this.#renderLastPost(node);
 
     // Action buttons
+    this.#renderFollowButton(node, { viewerSession, viewerFollowState, followBusy, followError });
+
     this.els.recenterRootBtn.hidden = node.isRoot;
 
     const hasMore = !node.expanded || Boolean(node.followersCursor);
@@ -680,6 +915,82 @@ export class UIController {
       this.els.panelExpandNote.hidden = false;
     } else {
       this.els.panelExpandNote.hidden = true;
+    }
+  }
+
+  #renderFollowButton(node, { viewerSession, viewerFollowState, followBusy, followError }) {
+    const { followBtn, followBtnIcon, followBtnLabel, panelFollowError } = this.els;
+    const canFollow = Boolean(viewerSession?.did && node.did !== viewerSession.did);
+
+    if (!canFollow) {
+      followBtn.hidden = true;
+      panelFollowError.hidden = true;
+      panelFollowError.textContent = '';
+      return;
+    }
+
+    const handleName = node.handle && node.handle !== 'handle.invalid' ? `@${node.handle}` : node.did;
+    followBtn.hidden = false;
+
+    if (followBusy) {
+      const unfollowing = Boolean(viewerFollowState?.following);
+      followBtn.disabled = true;
+      followBtn.setAttribute('aria-busy', 'true');
+      followBtn.classList.toggle('is-following', unfollowing);
+      followBtnIcon.textContent = '…';
+      followBtnLabel.textContent = unfollowing ? 'Unfollowing…' : 'Following…';
+      followBtn.setAttribute('aria-label', `${unfollowing ? 'Unfollowing' : 'Following'} ${handleName}`);
+    } else if (!navigator.onLine) {
+      const following = Boolean(viewerFollowState?.known && viewerFollowState.following);
+      followBtn.disabled = true;
+      followBtn.setAttribute('aria-busy', 'false');
+      followBtn.setAttribute('aria-pressed', String(following));
+      followBtn.classList.toggle('is-following', following);
+      followBtnIcon.textContent = following ? '✓' : '+';
+      followBtnLabel.textContent = following ? 'Following (offline)' : 'Follow (offline)';
+      followBtn.setAttribute('aria-label', following ? `Following ${handleName} (offline)` : `Follow ${handleName} (offline)`);
+    } else if (!viewerFollowState?.known) {
+      if (viewerFollowState?.failed) {
+        followBtn.disabled = false;
+        followBtn.setAttribute('aria-busy', 'false');
+        followBtn.setAttribute('aria-pressed', 'false');
+        followBtn.classList.remove('is-following');
+        followBtnIcon.textContent = '↻';
+        followBtnLabel.textContent = 'Retry follow status';
+        followBtn.setAttribute('aria-label', `Retry checking follow status for ${handleName}`);
+      } else {
+        followBtn.disabled = true;
+        followBtn.setAttribute('aria-busy', 'true');
+        followBtn.setAttribute('aria-pressed', 'false');
+        followBtn.classList.remove('is-following');
+        followBtnIcon.textContent = '…';
+        followBtnLabel.textContent = 'Checking follow…';
+        followBtn.setAttribute('aria-label', `Checking follow status for ${handleName}`);
+      }
+    } else if (viewerFollowState.following) {
+      followBtn.disabled = false;
+      followBtn.setAttribute('aria-busy', 'false');
+      followBtn.setAttribute('aria-pressed', 'true');
+      followBtn.classList.add('is-following');
+      followBtnIcon.textContent = '✓';
+      followBtnLabel.textContent = 'Unfollow';
+      followBtn.setAttribute('aria-label', `Unfollow ${handleName}`);
+    } else {
+      followBtn.disabled = false;
+      followBtn.setAttribute('aria-busy', 'false');
+      followBtn.setAttribute('aria-pressed', 'false');
+      followBtn.classList.remove('is-following');
+      followBtnIcon.textContent = '+';
+      followBtnLabel.textContent = 'Follow';
+      followBtn.setAttribute('aria-label', `Follow ${handleName}`);
+    }
+
+    if (followError) {
+      panelFollowError.textContent = followError;
+      panelFollowError.hidden = false;
+    } else {
+      panelFollowError.textContent = '';
+      panelFollowError.hidden = true;
     }
   }
 
