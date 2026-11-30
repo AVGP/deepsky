@@ -1,0 +1,460 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#080c21">
+  <meta name="description" content="Explore Bluesky / ATProto follower constellations in a cute, interactive deep-space orbital map with offline caching.">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="deepsky">
+  <title>deepsky — Bluesky Follower Constellation</title>
+
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="icon" href="./icons/icon.svg" type="image/svg+xml">
+  <link rel="icon" href="./icons/icon-192.png" sizes="192x192" type="image/png">
+  <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png">
+
+  <!-- Resource hints: preconnect to Bluesky public AppView API, dns-prefetch to CDN -->
+  <link rel="preconnect" href="https://public.api.bsky.app" crossorigin>
+  <link rel="dns-prefetch" href="https://cdn.bsky.app">
+
+  <!-- Critical above-the-fold CSS inlined for fast First Paint over slow 3G -->
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg-void: #050714;
+      --bg-nebula: #0c1130;
+      --text-primary: #f2f6ff;
+      --font-sans: ui-rounded, 'SF Pro Rounded', 'Nunito', 'Quicksand', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    }
+    html, body {
+      margin: 0;
+      padding: 0;
+      block-size: 100%;
+      background-color: var(--bg-void);
+      color: var(--text-primary);
+      font-family: var(--font-sans);
+      overflow: hidden;
+    }
+    .app-shell {
+      display: grid;
+      grid-template-rows: auto 1fr;
+      block-size: 100vh;
+      block-size: 100dvh;
+      inline-size: 100%;
+    }
+    .top-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.75rem 1rem;
+      padding-block: 0.65rem;
+      padding-inline: 1rem;
+      background-color: rgba(8, 12, 33, 0.88);
+      border-block-end: 1px solid rgba(86, 240, 255, 0.22);
+      z-index: 20;
+    }
+    .viewport {
+      position: relative;
+      min-block-size: 0;
+      overflow: hidden;
+      background-color: var(--bg-void);
+    }
+    #space-canvas {
+      display: block;
+      inline-size: 100%;
+      block-size: 100%;
+      touch-action: none;
+    }
+  </style>
+
+  <link rel="stylesheet" href="./styles/main.css">
+  <script type="module" src="./js/app.js"></script>
+</head>
+<body>
+  <a href="#viewport-region" class="skip-link visually-hidden">Skip to follower constellation</a>
+
+  <div class="app-shell">
+    <header class="top-bar">
+      <div class="brand">
+        <img src="./icons/icon.svg" alt="" width="36" height="36" class="brand-logo" decoding="async">
+        <div class="brand-text">
+          <h1>deepsky</h1>
+          <span class="brand-tagline">atproto constellation</span>
+        </div>
+      </div>
+
+      <search class="search-region">
+        <form id="handle-form" class="search-form" method="GET" action="">
+          <div class="search-field-group">
+            <label for="handle-input" class="search-label">Enter Bluesky/atproto handle</label>
+            <div class="search-input-row">
+              <span class="handle-at" aria-hidden="true">@</span>
+              <input
+                type="search"
+                id="handle-input"
+                name="handle"
+                placeholder="splitti.online"
+                autocomplete="username"
+                inputmode="url"
+                autocapitalize="none"
+                autocorrect="off"
+                spellcheck="false"
+                enterkeyhint="search"
+                aria-describedby="handle-feedback"
+                required
+                pattern="^@?([^\s\/]+\.[^\s\/]+|did:[a-z]+:[^\s\/]+)$"
+              >
+              <button type="submit" id="explore-btn" class="btn-primary">
+                <svg class="icon" aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                  <circle cx="11" cy="11" r="7"/>
+                  <path d="m20 20-3.5-3.5"/>
+                </svg>
+                <span>Explore</span>
+              </button>
+            </div>
+            <p id="handle-feedback" class="field-feedback" hidden></p>
+          </div>
+        </form>
+      </search>
+
+      <nav class="header-actions" aria-label="Workspace actions">
+        <span id="network-badge" class="status-pill status-pill-online" role="status">
+          <span class="pill-dot" aria-hidden="true"></span>
+          <span id="network-badge-text">Online</span>
+        </span>
+
+        <button
+          type="button"
+          id="history-btn"
+          class="btn-ghost"
+          commandfor="history-popover"
+          command="toggle-popover"
+          aria-controls="history-popover"
+          aria-expanded="false"
+        >
+          <svg class="icon" aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 3a9 9 0 1 0 9 9"/>
+            <path d="M12 7v5l3 2"/>
+            <path d="M19 3v4h-4"/>
+          </svg>
+          <span>Saved</span>
+          <span id="saved-count" class="count-chip" hidden>0</span>
+        </button>
+
+        <button
+          type="button"
+          id="directory-btn"
+          class="btn-ghost"
+          commandfor="directory-dialog"
+          command="show-modal"
+          aria-controls="directory-dialog"
+          disabled
+        >
+          <svg class="icon" aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/>
+          </svg>
+          <span>Table</span>
+        </button>
+
+        <button type="button" id="install-btn" class="btn-install" hidden>
+          <svg class="icon" aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 3v12m0 0-4-4m4 4 4-4"/>
+            <path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/>
+          </svg>
+          <span>Install</span>
+        </button>
+      </nav>
+    </header>
+
+    <main id="viewport-region" class="viewport" tabindex="-1">
+      <canvas
+        id="space-canvas"
+        role="application"
+        aria-label="Interactive Bluesky follower constellation map. Use arrow keys to cycle followers, Enter to inspect and extend followers, plus or minus to zoom, and Space to pause orbital motion."
+        tabindex="0"
+      ></canvas>
+
+      <!-- Welcome overlay shown before a constellation is loaded -->
+      <section id="welcome-overlay" class="welcome-card" aria-labelledby="welcome-heading">
+        <img
+          src="./icons/icon.svg"
+          alt=""
+          width="88"
+          height="88"
+          fetchpriority="high"
+          class="welcome-mascot"
+        >
+        <h2 id="welcome-heading">Chart a Bluesky galaxy</h2>
+        <p class="welcome-copy">
+          Type any ATProto handle above to watch their followers and accounts they follow swing into neon orbit. Click any star to inspect their latest post and expand their own follower moons.
+        </p>
+        <div class="welcome-actions">
+          <button type="button" class="btn-primary btn-launch-sample" data-sample-handle="splitti.online">
+            <span aria-hidden="true">✦</span>
+            <span>Launch @splitti.online</span>
+          </button>
+          <button type="button" class="btn-ghost btn-launch-sample" data-sample-handle="bsky.app">
+            <span>Try @bsky.app</span>
+          </button>
+        </div>
+        <div id="welcome-saved" class="welcome-saved" hidden>
+          <h3>Cached constellations (works offline)</h3>
+          <ul id="welcome-saved-list" class="saved-chip-list" role="list"></ul>
+        </div>
+      </section>
+
+      <!-- Compact floating loading / sync banner -->
+      <div id="progress-toast" class="progress-toast" hidden>
+        <span class="orbit-spinner" aria-hidden="true"></span>
+        <span id="progress-text">Mapping starlight…</span>
+      </div>
+
+      <!-- Subtle semantic-zoom hint when galaxy is in cluster overview -->
+      <div id="zoom-hint" class="zoom-hint" hidden>
+        <span aria-hidden="true">◉</span>
+        <span>Zoom in or click a nebula cluster to load individual stars</span>
+      </div>
+
+      <!-- Hover tooltip rendered cleanly without layout thrashing -->
+      <div id="node-tooltip" class="node-tooltip" hidden aria-hidden="true"></div>
+
+      <!-- Bottom-left HUD: legend + camera & motion controls -->
+      <div class="hud-dock" aria-label="Map legend and controls">
+        <details class="legend-card" open>
+          <summary class="legend-summary">
+            <span class="legend-title">Star Key</span>
+            <span id="graph-counts" class="legend-counts">0 stars</span>
+          </summary>
+          <ul class="legend-list" role="list">
+            <li class="legend-item">
+              <span class="badge-swatch swatch-active" aria-hidden="true">✦</span>
+              <span>Active (≤ 7d)</span>
+            </li>
+            <li class="legend-item">
+              <span class="badge-swatch swatch-recent" aria-hidden="true">◐</span>
+              <span>Recent (8–30d)</span>
+            </li>
+            <li class="legend-item">
+              <span class="badge-swatch swatch-inactive" aria-hidden="true">☾</span>
+              <span>Inactive (&gt; 30d)</span>
+            </li>
+            <li class="legend-item">
+              <span class="badge-swatch swatch-mutual" aria-hidden="true">★</span>
+              <span>Mutual</span>
+            </li>
+            <li class="legend-item">
+              <span class="badge-swatch swatch-following" aria-hidden="true">↗</span>
+              <span>Following</span>
+            </li>
+            <li class="legend-item">
+              <span class="badge-swatch swatch-follower" aria-hidden="true">↙</span>
+              <span>Follower</span>
+            </li>
+            <li id="legend-cluster-item" class="legend-item legend-item-wide" hidden>
+              <span class="badge-swatch swatch-cluster" aria-hidden="true">◉</span>
+              <span>Nebula cluster (zoom in)</span>
+            </li>
+          </ul>
+        </details>
+
+        <div class="camera-controls" role="toolbar" aria-label="Viewport controls">
+          <button type="button" id="zoom-in-btn" class="btn-icon" aria-label="Zoom in">
+            <svg class="icon" aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+          </button>
+          <button type="button" id="zoom-out-btn" class="btn-icon" aria-label="Zoom out">
+            <svg class="icon" aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M5 12h14"/></svg>
+          </button>
+          <button type="button" id="reset-view-btn" class="btn-icon" aria-label="Center constellation">
+            <svg class="icon" aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg>
+          </button>
+          <button type="button" id="toggle-motion-btn" class="btn-icon" aria-label="Pause orbital motion" aria-pressed="false">
+            <svg id="icon-pause" class="icon" aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M9 5v14M15 5v14"/></svg>
+            <svg id="icon-play" class="icon" aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="currentColor" hidden><path d="M8 5v14l11-7z"/></svg>
+          </button>
+        </div>
+      </div>
+
+      <!-- Floating Control Panel for Selected Follower -->
+      <aside id="control-panel" class="control-panel" aria-label="Selected follower details" hidden>
+        <header class="panel-header">
+          <h2 class="panel-kicker" id="panel-kicker">Star Telemetry</h2>
+          <button type="button" id="close-panel-btn" class="btn-icon btn-close-panel" aria-label="Close follower panel">
+            <svg class="icon" aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+          </button>
+        </header>
+
+        <div class="panel-body scroller">
+          <div class="profile-hero">
+            <div class="avatar-frame" id="panel-avatar-frame">
+              <img
+                id="panel-avatar"
+                src="./icons/icon.svg"
+                alt=""
+                width="64"
+                height="64"
+                fetchpriority="low"
+                decoding="async"
+                class="profile-avatar"
+              >
+              <span id="panel-status-badge" class="avatar-status-dot" aria-hidden="true"></span>
+            </div>
+            <div class="profile-identity">
+              <h3 id="panel-name" class="profile-name"></h3>
+              <a id="panel-handle-link" class="profile-handle" href="https://bsky.app" target="_blank" rel="noopener noreferrer"></a>
+              <div id="panel-badges" class="profile-badges"></div>
+            </div>
+          </div>
+
+          <p id="panel-bio" class="profile-bio"></p>
+
+          <dl class="telemetry-stats" id="panel-stats">
+            <div class="stat-box">
+              <dt>Followers</dt>
+              <dd id="stat-followers">—</dd>
+            </div>
+            <div class="stat-box">
+              <dt>Following</dt>
+              <dd id="stat-follows">—</dd>
+            </div>
+            <div class="stat-box">
+              <dt>Posts</dt>
+              <dd id="stat-posts">—</dd>
+            </div>
+            <div class="stat-box stat-box-shared">
+              <dt>Shared</dt>
+              <dd id="stat-shared">0</dd>
+            </div>
+          </dl>
+          <p id="panel-shared-preview" class="shared-preview" hidden></p>
+
+          <section class="panel-section" aria-labelledby="did-heading">
+            <div class="section-row">
+              <h3 id="did-heading" class="section-label">ATProto DID</h3>
+              <button type="button" id="copy-did-btn" class="btn-mini">Copy</button>
+            </div>
+            <code id="panel-did" class="did-code"></code>
+          </section>
+
+          <section class="panel-section" aria-labelledby="last-post-heading">
+            <div class="section-row">
+              <h3 id="last-post-heading" class="section-label">Latest Transmission</h3>
+              <time id="panel-post-date" class="post-date"></time>
+            </div>
+            <div id="panel-post-card" class="post-card">
+              <p id="panel-post-meta" class="post-meta" hidden></p>
+              <p id="panel-post-text" class="post-text">Scanning signal…</p>
+              <a id="panel-post-link" class="post-link" href="https://bsky.app" target="_blank" rel="noopener noreferrer" hidden>
+                <span>Open post on Bluesky</span>
+                <svg class="icon" aria-hidden="true" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17 17 7M7 7h10v10"/></svg>
+              </a>
+            </div>
+          </section>
+
+          <div class="panel-actions">
+            <button type="button" id="extend-btn" class="btn-primary btn-full">
+              <span aria-hidden="true">✦</span>
+              <span id="extend-btn-label">Extend follower orbits</span>
+            </button>
+            <button type="button" id="recenter-root-btn" class="btn-ghost btn-full">
+              <span>Make center star</span>
+            </button>
+          </div>
+          <p id="panel-expand-note" class="expand-note" hidden></p>
+        </div>
+      </aside>
+    </main>
+  </div>
+
+  <!-- Saved / Offline Constellations Popover -->
+  <div id="history-popover" class="cosmic-popover" popover="auto">
+    <div class="popover-inner">
+      <div class="popover-header">
+        <h2 class="popover-title">Saved Constellations</h2>
+        <button type="button" class="btn-icon btn-mini-icon" commandfor="history-popover" command="hide-popover" aria-label="Close saved constellations">
+          <svg class="icon" aria-hidden="true" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+        </button>
+      </div>
+      <p class="popover-subtitle">Previously charted galaxies are stored locally so you can browse them offline.</p>
+      <ul id="history-list" class="history-list scroller" role="list"></ul>
+      <p id="history-empty" class="history-empty">No constellations saved yet. Explore a handle to cache it!</p>
+      <div id="ios-install-hint" class="install-hint" hidden>
+        <strong>Add to Home Screen:</strong> Use your browser's Share or Menu button and choose <em>Add to Home Screen</em> / <em>Install app</em>.
+      </div>
+    </div>
+  </div>
+
+  <!-- Accessible Data Table Alternative Dialog -->
+  <dialog id="directory-dialog" class="cosmic-dialog" closedby="any" aria-labelledby="directory-title">
+    <header class="dialog-header">
+      <div>
+        <h2 id="directory-title">Star Directory</h2>
+        <p id="directory-subtitle" class="dialog-subtitle">Accessible table of all charted followers in the current constellation.</p>
+      </div>
+      <form method="dialog">
+        <button type="submit" class="btn-icon" aria-label="Close star directory">
+          <svg class="icon" aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+        </button>
+      </form>
+    </header>
+    <div class="dialog-toolbar">
+      <search class="directory-search">
+        <label for="directory-filter" class="directory-filter-label">Filter accounts</label>
+        <input
+          type="search"
+          id="directory-filter"
+          class="directory-filter-input"
+          placeholder="Search name or @handle…"
+          autocomplete="off"
+          spellcheck="false"
+        >
+      </search>
+      <fieldset class="relation-filter-group" id="relation-filter-group">
+        <legend class="visually-hidden">Filter by connection</legend>
+        <label class="relation-pill is-checked">
+          <input type="radio" name="relation-filter" value="all" class="visually-hidden" checked>
+          <span>All</span>
+        </label>
+        <label class="relation-pill">
+          <input type="radio" name="relation-filter" value="mutual" class="visually-hidden">
+          <span>★ Mutual</span>
+        </label>
+        <label class="relation-pill">
+          <input type="radio" name="relation-filter" value="following" class="visually-hidden">
+          <span>↗ Following</span>
+        </label>
+        <label class="relation-pill">
+          <input type="radio" name="relation-filter" value="follower" class="visually-hidden">
+          <span>↙ Follower</span>
+        </label>
+      </fieldset>
+    </div>
+    <div id="directory-body" class="dialog-body scroller">
+      <table class="star-table">
+        <caption class="visually-hidden">Followers and accounts followed in the current constellation</caption>
+        <thead>
+          <tr>
+            <th scope="col">Account</th>
+            <th scope="col">Shared</th>
+            <th scope="col">Activity</th>
+            <th scope="col">Connection</th>
+            <th scope="col">Last Post</th>
+            <th scope="col">Action</th>
+          </tr>
+        </thead>
+        <tbody id="directory-tbody"></tbody>
+      </table>
+      <div id="directory-footer" class="dialog-table-footer" hidden>
+        <span id="directory-page-status" class="directory-page-status"></span>
+        <button type="button" id="directory-more-btn" class="btn-ghost btn-table-more">Show next 100</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Centralized screen-reader live regions (never inside inert containers) -->
+  <div id="live-polite" class="visually-hidden" aria-live="polite" aria-atomic="true"></div>
+  <div id="live-assertive" class="visually-hidden" aria-live="assertive" aria-atomic="true"></div>
+</body>
+</html>

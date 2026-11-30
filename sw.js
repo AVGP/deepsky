@@ -1,0 +1,146 @@
+/**
+ * deepsky Service Worker
+ * Caching strategy following modern web performance guidance:
+ *  - HTML navigations: NetworkFirst (fresh app shell online, instant offline fallback)
+ *  - Same-origin static assets: CacheFirst (versioned precache)
+ *  - Bluesky public API (GET): StaleWhileRevalidate with entry limit
+ *  - Bluesky CDN avatar thumbnails (opaque): StaleWhileRevalidate with strict entry cap
+ */
+
+const SHELL_CACHE = 'deepsky-shell-v9';
+const API_CACHE = 'deepsky-api-v1';
+const AVATAR_CACHE = 'deepsky-avatars-v1';
+
+const MAX_API_ENTRIES = 250;
+const MAX_AVATAR_ENTRIES = 120;
+
+const SHELL_ASSETS = [
+  './',
+  './index.html',
+  './manifest.webmanifest',
+  './styles/main.css',
+  './js/app.js',
+  './js/atproto.js',
+  './js/config.js',
+  './js/physics.js',
+  './js/renderer.js',
+  './js/storage.js',
+  './js/ui.js',
+  './js/utils.js',
+  './icons/icon.svg',
+  './icons/icon-192.png',
+];
+
+self.addEventListener('install', (event) => {
+  event.waitUntil(
+    caches.open(SHELL_CACHE).then((cache) => cache.addAll(SHELL_ASSETS)).then(() => self.skipWaiting()),
+  );
+});
+
+self.addEventListener('activate', (event) => {
+  const validCaches = new Set([SHELL_CACHE, API_CACHE, AVATAR_CACHE]);
+  event.waitUntil(
+    caches
+      .keys()
+      .then((keys) =>
+        Promise.all(
+          keys
+            .filter((key) => key.startsWith('deepsky-') && !validCaches.has(key))
+            .map((key) => caches.delete(key)),
+        ),
+      )
+      .then(() => self.clients.claim()),
+  );
+});
+
+async function trimCache(cacheName, maxEntries) {
+  const cache = await caches.open(cacheName);
+  const keys = await cache.keys();
+  if (keys.length <= maxEntries) return;
+  const excess = keys.length - maxEntries;
+  await Promise.all(keys.slice(0, excess).map((req) => cache.delete(req)));
+}
+
+async function networkFirstNavigation(request) {
+  const cache = await caches.open(SHELL_CACHE);
+  try {
+    const fresh = await fetch(request);
+    if (fresh && fresh.ok) {
+      cache.put('./index.html', fresh.clone());
+    }
+    return fresh;
+  } catch {
+    return (await cache.match('./index.html')) || (await cache.match('./'));
+  }
+}
+
+async function cacheFirstShell(request) {
+  const cache = await caches.open(SHELL_CACHE);
+  const cached = await cache.match(request);
+  if (cached) return cached;
+  const fresh = await fetch(request);
+  if (fresh && fresh.ok) {
+    cache.put(request, fresh.clone());
+  }
+  return fresh;
+}
+
+async function staleWhileRevalidate(request, cacheName, maxEntries, { allowOpaque = false } = {}) {
+  const cache = await caches.open(cacheName);
+  const cached = await cache.match(request);
+
+  const networkPromise = fetch(request)
+    .then(async (response) => {
+      const canStore = response && (response.ok || (allowOpaque && response.type === 'opaque'));
+      if (canStore) {
+        await cache.put(request, response.clone());
+        await trimCache(cacheName, maxEntries);
+      }
+      return response;
+    })
+    .catch(() => null);
+
+  if (cached) {
+    return cached;
+  }
+
+  const fresh = await networkPromise;
+  if (fresh) return fresh;
+
+  return new Response(JSON.stringify({ error: 'Offline', message: 'Resource not available offline' }), {
+    status: 503,
+    headers: { 'Content-Type': 'application/json' },
+  });
+}
+
+self.addEventListener('fetch', (event) => {
+  const { request } = event;
+  if (request.method !== 'GET') return;
+
+  const url = new URL(request.url);
+
+  // 1. HTML document navigations: NetworkFirst with cached shell fallback
+  if (request.mode === 'navigate') {
+    event.respondWith(networkFirstNavigation(request));
+    return;
+  }
+
+  // 2. Same-origin app shell static files: CacheFirst
+  if (url.origin === self.location.origin) {
+    event.respondWith(cacheFirstShell(request));
+    return;
+  }
+
+  // 3. Bluesky public API GET responses: StaleWhileRevalidate
+  if (url.origin === 'https://public.api.bsky.app') {
+    event.respondWith(staleWhileRevalidate(request, API_CACHE, MAX_API_ENTRIES));
+    return;
+  }
+
+  // 4. Bluesky CDN avatars (opaque): StaleWhileRevalidate with strict entry cap
+  if (url.origin === 'https://cdn.bsky.app' && url.pathname.startsWith('/img/avatar')) {
+    event.respondWith(
+      staleWhileRevalidate(request, AVATAR_CACHE, MAX_AVATAR_ENTRIES, { allowOpaque: true }),
+    );
+  }
+});
