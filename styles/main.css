@@ -216,7 +216,7 @@
   }
 
   .search-region {
-    flex: 1 1 20rem;
+    flex: 1 1 16rem;
     max-inline-size: 36rem;
     min-inline-size: 0;
   }
@@ -226,6 +226,13 @@
     align-items: center;
     gap: 0.45rem;
     flex-wrap: wrap;
+  }
+
+  .app-footer {
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    background: linear-gradient(to right var(--in-oklab), rgba(10, 14, 38, 0.94), rgba(17, 16, 48, 0.9));
+    box-shadow: 0 -4px 20px rgba(0, 0, 0, 0.38);
   }
 }
 
@@ -316,6 +323,7 @@
   .btn-primary,
   .btn-ghost,
   .btn-install,
+  .btn-kofi,
   .btn-account,
   .btn-follow,
   .btn-icon,
@@ -375,6 +383,51 @@
   .btn-install:hover:not(:disabled) {
     transform: translateY(-1px);
     box-shadow: 0 6px 20px rgba(255, 126, 226, 0.5);
+  }
+
+  .header-kofi-link {
+    display: inline-flex;
+    align-items: center;
+    min-block-size: 36px;
+    padding-inline: 0.25rem;
+    font-size: 0.84rem;
+    font-weight: 700;
+    color: var(--neon-gold);
+    text-decoration: underline;
+    text-decoration-color: rgba(255, 216, 107, 0.55);
+    text-underline-offset: 3px;
+    white-space: nowrap;
+    flex-shrink: 0;
+    transition: color 0.16s ease, text-decoration-color 0.16s ease;
+  }
+
+  .header-kofi-link:hover {
+    color: var(--neon-pink);
+    text-decoration-color: var(--neon-pink);
+  }
+
+  .footer-note {
+    font-size: 0.8rem;
+    color: var(--text-soft);
+  }
+
+  .btn-kofi {
+    min-block-size: 38px;
+    padding-inline: 0.95rem;
+    font-size: 0.85rem;
+    background: linear-gradient(120deg var(--in-oklch), #ffd86b, #ff8fd4);
+    color: #090b1d;
+    box-shadow: 0 4px 16px rgba(255, 216, 107, 0.26);
+    white-space: nowrap;
+  }
+
+  .btn-kofi:hover {
+    transform: translateY(-1px);
+    box-shadow: 0 6px 20px rgba(255, 143, 212, 0.44);
+  }
+
+  .btn-kofi:active {
+    transform: translateY(0);
   }
 
   .btn-auth {
@@ -505,6 +558,7 @@
     .btn-primary,
     .btn-ghost,
     .btn-install,
+    .btn-kofi,
     .btn-account,
     .btn-follow,
     .btn-icon {
@@ -1516,6 +1570,7 @@
   .auth-dialog-body {
     overflow-y: auto;
     padding: 1.05rem 1.25rem 1.25rem;
+    scrollbar-gutter: auto;
   }
 
   .auth-form {
@@ -1561,6 +1616,14 @@
   .auth-input:user-invalid {
     border-color: var(--neon-coral);
     box-shadow: 0 0 0 3px rgba(255, 122, 138, 0.2);
+  }
+
+  .auth-input:-webkit-autofill,
+  .auth-input:-webkit-autofill:hover,
+  .auth-input:-webkit-autofill:focus {
+    -webkit-text-fill-color: var(--text-main);
+    box-shadow: 0 0 0 1000px #101638 inset;
+    caret-color: var(--text-main);
   }
 
   .auth-error {
@@ -1913,11 +1976,22 @@
       gap: 0.5rem 0.75rem;
     }
 
+    .brand {
+      order: 1;
+    }
+
     .brand-tagline {
       display: none;
     }
 
+    .header-kofi-link {
+      order: 2;
+      font-size: 0.82rem;
+    }
+
     .header-actions {
+      order: 3;
+      flex-basis: 100%;
       gap: 0.3rem;
     }
 
@@ -1947,9 +2021,19 @@
     }
 
     .search-region {
-      order: 3;
+      order: 4;
       flex-basis: 100%;
       max-inline-size: none;
+    }
+
+    .app-footer {
+      justify-content: center;
+      padding-block: 0.4rem;
+      padding-inline: 0.75rem;
+    }
+
+    .footer-note {
+      display: none;
     }
 
     .control-panel {
@@ -2042,6 +2126,7 @@
   /* Forced Colors / High Contrast Mode support */
   @media (forced-colors: active) {
     .top-bar,
+    .app-footer,
     .welcome-card,
     .control-panel,
     .legend-card,
@@ -2054,6 +2139,7 @@
     .btn-primary,
     .btn-ghost,
     .btn-install,
+    .btn-kofi,
     .btn-account,
     .btn-follow,
     .btn-icon,

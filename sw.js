@@ -1,13 +1,13 @@
 /**
  * deepsky Service Worker
  * Caching strategy following modern web performance guidance:
- *  - HTML navigations: NetworkFirst (fresh app shell online, instant offline fallback)
- *  - Same-origin static assets: CacheFirst (versioned precache)
+ *  - HTML navigations & same-origin code/CSS/metadata: NetworkFirst (prevents HTML/CSS/JS version skew online, instant offline fallback)
+ *  - Same-origin icons: CacheFirst (versioned precache)
  *  - Bluesky public API (GET): StaleWhileRevalidate with entry limit
  *  - Bluesky CDN avatar thumbnails (opaque): StaleWhileRevalidate with strict entry cap
  */
 
-const SHELL_CACHE = 'deepsky-shell-v14';
+const SHELL_CACHE = 'deepsky-shell-v15';
 const API_CACHE = 'deepsky-api-v1';
 const AVATAR_CACHE = 'deepsky-avatars-v1';
 
@@ -19,8 +19,8 @@ const SHELL_ASSETS = [
   './index.html',
   './manifest.webmanifest',
   './client-metadata.json',
-  './styles/main.css',
-  './js/app.js',
+  './styles/main.css?v=15',
+  './js/app.js?v=15',
   './js/atproto.js',
   './js/auth.js',
   './js/config.js',
@@ -87,6 +87,19 @@ async function cacheFirstShell(request) {
   return fresh;
 }
 
+async function networkFirstShell(request) {
+  const cache = await caches.open(SHELL_CACHE);
+  try {
+    const fresh = await fetch(request, { cache: 'no-cache' });
+    if (fresh && fresh.ok) {
+      cache.put(request, fresh.clone());
+    }
+    return fresh;
+  } catch {
+    return (await cache.match(request)) || (await cache.match(request, { ignoreSearch: true }));
+  }
+}
+
 async function staleWhileRevalidate(request, cacheName, maxEntries, { allowOpaque = false } = {}) {
   const cache = await caches.open(cacheName);
   const cached = await cache.match(request);
@@ -127,9 +140,13 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // 2. Same-origin app shell static files: CacheFirst
+  // 2. Same-origin app shell files: CacheFirst for icons, NetworkFirst for CSS/JS/JSON to prevent version skew
   if (url.origin === self.location.origin) {
-    event.respondWith(cacheFirstShell(request));
+    if (url.pathname.includes('/icons/')) {
+      event.respondWith(cacheFirstShell(request));
+    } else {
+      event.respondWith(networkFirstShell(request));
+    }
     return;
   }
 

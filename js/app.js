@@ -229,6 +229,15 @@ class DeepSkyApp {
 
   async #registerServiceWorker() {
     if (!('serviceWorker' in navigator)) return;
+    const hadController = Boolean(navigator.serviceWorker.controller);
+    let reloaded = false;
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (!hadController || reloaded) return;
+      const params = new URLSearchParams(window.location.search);
+      if (params.has('code') || params.has('oauth_start')) return;
+      reloaded = true;
+      window.location.reload();
+    });
     try {
       await navigator.serviceWorker.register('./sw.js', { scope: './' });
     } catch (err) {
